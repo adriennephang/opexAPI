@@ -1,0 +1,162 @@
+# ACS Component spec — OpEx REST API only (DV).
+# Template: orchestration-api/spec-templates/Web/spec.dv.yaml
+# Docs: https://docs.geico.net/docs/geico-private/platform-user-docs/docs/acs/how-to-guides/configure
+#
+# FastAPI (uvicorn :8000). UI is a separate component (vm-cs-opex-ui / vm-cs-opex-dashboard).
+kind: Component
+metadata:
+  classification: service.serverless.knative.http
+  service:
+    systemEntryId: d18uk83iju09r363nc00
+    componentName: vm-cs-opex-api
+    notifications:
+      - silpabatta@geico.com
+    sensitivity:
+      isPCI: false
+
+placement:
+  networkZone: st
+
+customDomains:
+  - vm-cs-opex-api.cloud.geico.net
+
+specs:
+  tags:
+    product: vulnerability-management
+    application: opex-dashboard-api
+
+  containers:
+    - name: main
+      type: main
+      command:
+        - sh
+        - -c
+      args:
+        - . /vault/secrets/config && exec uvicorn api:app --host 0.0.0.0 --port 8000
+      env:
+        - name: NO_PROXY
+          value: chad-api-service,.cluster.local,localhost,127.0.0.0,.geico.net,.geico.corp.net
+        - name: PYTHONDONTWRITEBYTECODE
+          value: "1"
+        - name: PYTHONUNBUFFERED
+          value: "1"
+        - name: REQUESTS_CA_BUNDLE
+          value: /etc/ssl/certs/ca-certificates.crt
+        - name: ADO_ORG
+          value: geico
+        - name: ADO_PROJECT
+          value: Vulnerability Management
+        - name: ADO_AUTH_MODE
+          value: pat
+        - name: ADO_WORK_ITEM_TYPES
+          value: User Story,Bug,Task,Feature,Epic
+        - name: ADO_MAX_RESULTS
+          value: "5000"
+        - name: ADO_API_VERSION
+          value: "7.1"
+        - name: ADO_SSL_VERIFY
+          value: "true"
+        - name: CACHE_DB_PATH
+          value: /data/cache/ado_metrics_cache.sqlite3
+        - name: CACHE_TTL_RECENT_MINUTES
+          value: "10"
+        - name: CACHE_TTL_HISTORICAL_MINUTES
+          value: "1440"
+        - name: CACHE_USE_PRECOMPUTED_METRICS
+          value: "true"
+        - name: SNAPSHOT_MAX_ENRICHMENT_ITEMS
+          value: "500"
+        - name: SNAPSHOT_ENRICHMENT_MAX_WORKERS
+          value: "5"
+        - name: TENABLE_BASE_URL
+          value: https://cloud.tenable.com
+        - name: TENABLE_TIMEOUT_SECONDS
+          value: "30"
+        - name: TENABLE_REFRESH_JOB_STALE_MINUTES
+          value: "30"
+        - name: SLACK_CHANNEL_ID
+          value: C0B3K3065HU
+        - name: SLACK_KEYWORDS
+          value: "critical,zero-day,actively exploited,emergency,ransomware"
+        - name: SLACK_FEED_CACHE_TTL_MINUTES
+          value: "30"
+        - name: SLACK_HISTORY_LOOKBACK_DAYS
+          value: "30"
+        - name: SLACK_TIMEOUT_SECONDS
+          value: "30"
+        - name: NVD_TIMEOUT_SECONDS
+          value: "15"
+        - name: CVE_ENRICHMENT_CACHE_TTL_HOURS
+          value: "24"
+      ports:
+        - containerPort: 8000
+          protocol: TCP
+          name: http1
+      readinessProbe:
+        httpGet:
+          path: /health
+          port: 8000
+        initialDelaySeconds: 5
+        periodSeconds: 10
+        successThreshold: 1
+        timeoutSeconds: 3
+        failureThreshold: 3
+      livenessProbe:
+        httpGet:
+          path: /health
+          port: 8000
+        initialDelaySeconds: 15
+        periodSeconds: 20
+        successThreshold: 1
+        timeoutSeconds: 5
+        failureThreshold: 3
+      resources:
+        requests:
+          memory: 512Mi
+          cpu: 250m
+        limits:
+          memory: 2Gi
+          cpu: 500m
+      securityContext:
+        readOnlyRootFilesystem: false
+        runAsUser: 1000
+
+  secrets:
+  
+    serviceAccountName: vmt-kube-svc
+    vault.hashicorp.com/agent-cache-enable: "true"
+    vault.hashicorp.com/auth-path: auth/kubernetes-azure-eastus-st-085-np-aks-001-paas-vm-cs-opex-api-dv-dv-vmt-kube-svc
+    vault.hashicorp.com/role: vr_vmt-operations-np
+    vault.hashicorp.com/service: https://vltoss-vault-np1.geico.net
+    vault.hashicorp.com/secret-volume-path: /vault/secrets      
+    vault.hashicorp.com/agent-inject-secret-config: "ve_vmt-operations-np/data/vmt_cs_secrets"
+    vault.hashicorp.com/agent-inject-template-config: |
+        {{- with secret "ve_vmt-operations-np/data/vmt_cs_secrets" -}}
+            export ADO_PAT='{{ .Data.data.ADO_PAT }}'
+            export ADO_BEARER_TOKEN='{{ .Data.data.ADO_BEARER_TOKEN }}'
+            export ENTRA_TENANT_ID='{{ .Data.data.ENTRA_TENANT_ID }}'
+            export ENTRA_CLIENT_ID='{{ .Data.data.ENTRA_CLIENT_ID }}'
+            export ENTRA_CLIENT_SECRET='{{ .Data.data.ENTRA_CLIENT_SECRET }}'
+            export TENABLE_ACCESS_KEY='{{ .Data.data.TENABLE_API_ACCESS_KEY }}'
+            export TENABLE_SECRET_KEY='{{ .Data.data.TENABLE_API_SECRET_KEY }}'
+            export SLACK_BOT_TOKEN='{{ .Data.data.SLACK_BOT_TOKEN }}'
+        {{- end }}
+
+
+  storage:
+    - name: api-cache
+      size: 500Mi
+      type: emptyDir
+      mountPath: /data/cache
+      readOnly: false
+
+  scaling:
+    # Single pod: shared emptyDir cache + reliable Tenable async jobs (~20 users, low traffic).
+    minReplicas: 1
+    maxReplicas: 1
+    metric: rps
+    target: 200
+
+  apiGatewayEnabled: false
+
+  requestTimeoutSeconds: 300
